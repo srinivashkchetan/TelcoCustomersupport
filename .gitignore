@@ -1,0 +1,15 @@
+# Secrets — never commit
+.env
+.env copy.example
+
+# Python build artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Runtime logs (PII-redacted, but still runtime data)
+logs/
+
+# OS cruft
+.DS_Store

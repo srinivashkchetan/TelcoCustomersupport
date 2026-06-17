@@ -16,20 +16,34 @@ from dataclasses import dataclass
 # --------------------------------------------------------------------------- #
 # Personalised-data intent detection (FR-6.1)
 # --------------------------------------------------------------------------- #
-# These match first-person references to account-specific data. The aim is high
-# recall on the obvious cases ("my balance", "how much do I owe") while leaving
-# general questions ("what is a pro-rata charge?") to be answered normally.
+# These match first-person *queries about account-specific values* — the data
+# v1 cannot see. They are deliberately conservative to avoid catching general
+# Tier-1 questions that merely contain "my": "my data is slow" (troubleshooting),
+# "how do I change my plan" (how-to), or "what is a pro-rata charge on my bill"
+# (definitional) must all fall through and be answered normally.
 _PERSONAL_PATTERNS: list[tuple[str, re.Pattern]] = [
-    ("balance", re.compile(r"\bmy\s+(?:current\s+)?balance\b", re.I)),
-    ("balance", re.compile(r"\bhow much (?:do|have) i (?:owe|got left|paid)\b", re.I)),
-    ("data usage", re.compile(r"\bmy\s+(?:data|usage|allowance|gb)\b", re.I)),
-    ("data usage", re.compile(r"\bhow much data (?:do|have) i\b", re.I)),
-    ("bill", re.compile(r"\bmy\s+(?:bill|invoice|charges?|statement)\b", re.I)),
-    ("bill", re.compile(r"\bwhy (?:is|was) my bill\b", re.I)),
-    ("plan", re.compile(r"\bmy\s+(?:current\s+)?(?:plan|tariff|contract|subscription)\b", re.I)),
-    ("account", re.compile(r"\bmy\s+account\b", re.I)),
-    ("payment", re.compile(r"\b(?:my|last)\s+payment\b", re.I)),
-    ("phone number", re.compile(r"\bmy\s+(?:phone\s+)?number\b", re.I)),
+    # Balance / money owed
+    ("balance", re.compile(r"\bmy\s+(?:current\s+|account\s+)?balance\b", re.I)),
+    ("balance", re.compile(r"\bhow much (?:do|have) i (?:owe|paid|got left)\b", re.I)),
+    # Data quantity remaining/used (not "my data is slow")
+    ("data usage", re.compile(r"\bmy\s+(?:remaining\s+)?(?:data\s+(?:balance|allowance|usage|cap)|usage|allowance)\b", re.I)),
+    ("data usage", re.compile(r"\bmy\s+(?:data|gb)\s+(?:left|remaining|balance|usage)\b", re.I)),
+    ("data usage", re.compile(r"\bhow much (?:data|gb) (?:do|have) i\b", re.I)),
+    ("data usage", re.compile(r"\b(?:how much|what'?s my) data (?:left|remaining)\b", re.I)),
+    # Personal bill amount (not "...on my bill" definitional questions)
+    ("bill", re.compile(r"\bwhy (?:is|was|did) my bill\b", re.I)),
+    ("bill", re.compile(r"\bmy\s+(?:last|latest|this month'?s)\s+bill\b", re.I)),
+    ("bill", re.compile(r"\bhow much (?:is|was) my bill\b", re.I)),
+    ("bill", re.compile(r"\bmy\s+(?:invoice|statement|bill amount)\b", re.I)),
+    ("charges", re.compile(r"\b(?:these|this|the|my)\s+charges?\s+on my\b", re.I)),
+    # Which plan the customer is on (not "how do I change my plan")
+    ("plan", re.compile(r"\bwhat(?:'?s| is| plan is)\s+my\s+(?:current\s+)?(?:plan|tariff|contract|subscription)\b", re.I)),
+    ("plan", re.compile(r"\b(?:which|what)\s+(?:plan|tariff)\s+am i on\b", re.I)),
+    ("plan", re.compile(r"\bmy\s+(?:current\s+)?(?:plan|tariff|contract|subscription)\s+(?:details|cost|price|is)\b", re.I)),
+    # Account / payment specifics
+    ("account", re.compile(r"\b(?:on|in|to)\s+my\s+account\b", re.I)),
+    ("payment", re.compile(r"\bmy\s+(?:last|latest|next|recent)\s+payment\b", re.I)),
+    ("phone number", re.compile(r"\bwhat(?:'?s| is)\s+my\s+(?:phone\s+)?number\b", re.I)),
 ]
 
 
