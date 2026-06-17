@@ -20,7 +20,7 @@ import uuid
 from .analytics import AnalyticsLog
 from .boundary import detect_personal_request, is_frustrated, wants_human
 from .config import Settings
-from .generation import Generator
+from .generation import SENTINEL, Generator
 from .models import (
     AssistantResponse,
     Document,
@@ -78,6 +78,10 @@ class Assistant:
     def online(self) -> bool:
         return self.generator.online
 
+    @property
+    def backend_label(self) -> str:
+        return self.generator.backend_label
+
     # ------------------------------------------------------------------ #
     # Public API
     # ------------------------------------------------------------------ #
@@ -90,34 +94,95 @@ class Assistant:
         boundary = detect_personal_request(query)
         sources = self._retrieve(session, query)
 
-        # 1. Explicit human request always wins (FR-5.1).
-        if wants_human(query):
-            response = self._escalate(
-                session,
-                reason="Customer asked to speak with a human.",
-                topic=boundary.topic or session.last_topic,
-            )
-
-        # 2. Frustration / repeated failure -> proactive escalation (FR-5.2).
-        elif is_frustrated(query) or session.consecutive_failures >= self.settings.max_consecutive_failures:
-            reason = (
-                "Detected customer frustration."
-                if is_frustrated(query)
-                else f"{session.consecutive_failures} consecutive unresolved turns."
-            )
-            response = self._escalate(session, reason=reason, topic=session.last_topic)
-
-        # 3. Personalised-data boundary (FR-6).
-        elif boundary.is_personal:
-            response = self._handle_boundary(session, query, sources, boundary.topic)
-
-        # 4/5. Grounded answer or abstention.
-        else:
-            response = self._answer(session, query, sources)
+        # Everything that can be decided without streaming an LLM answer.
+        response = self._pre_llm_decision(session, query, boundary, sources)
+        # Otherwise, generate the grounded answer (FR-2).
+        if response is None:
+            response = self._grounded_answer(session, query, sources)
 
         self._update_failure_counter(session, response)
         self._finish(session, turn_id, query, response, sources, boundary.is_personal)
         return response
+
+    def stream(self, session: Session, query: str):
+        """Streaming variant of handle(): yields SSE-style event dicts (FR-1.4).
+
+        Terminal outcomes (escalation, boundary, abstention) are short templated
+        messages, emitted whole. Only the grounded-answer path streams tokens.
+        Event shapes:
+          {"type": "meta",  "kind": ..., "session_id": ...}
+          {"type": "token", "text": ...}
+          {"type": "done",  "kind": ..., "confidence": ..., "sources": [...], "escalation": ...}
+        """
+        query = query.strip()
+        turn_id = uuid.uuid4().hex[:8]
+        session.last_turn_id = turn_id
+        session.record("user", query)
+
+        boundary = detect_personal_request(query)
+        sources = self._retrieve(session, query)
+
+        decision = self._pre_llm_decision(session, query, boundary, sources)
+        if decision is not None:
+            yield {"type": "meta", "kind": decision.kind.value, "session_id": session.id}
+            yield {"type": "token", "text": decision.text}
+            self._update_failure_counter(session, decision)
+            self._finish(session, turn_id, query, decision, sources, boundary.is_personal)
+            yield self._done_event(decision)
+            return
+
+        # Grounded-answer path: stream tokens, guarding the leading output so the
+        # ungrounded sentinel never reaches the user.
+        yield {"type": "meta", "kind": ResponseKind.ANSWER.value, "session_id": session.id}
+        top_score = sources[0].score if sources else 0.0
+        answer = ""
+        buf = ""
+        decided = False
+        abstained = False
+
+        for chunk in self.generator.stream_answer(
+            query, sources, history=self._model_history(session)
+        ):
+            if not chunk:
+                continue
+            if not decided:
+                buf += chunk
+                if len(buf) >= len(SENTINEL):
+                    decided = True
+                    if buf.strip() == SENTINEL:
+                        abstained = True
+                        break
+                    yield {"type": "token", "text": buf}
+                    answer += buf
+                    buf = ""
+            else:
+                yield {"type": "token", "text": chunk}
+                answer += chunk
+
+        if not decided and not abstained:
+            if buf.strip() == SENTINEL:
+                abstained = True
+            elif buf:
+                yield {"type": "token", "text": buf}
+                answer += buf
+
+        if abstained or not answer.strip():
+            resp = self._abstain(session, topic=session.last_topic)
+            yield {"type": "token", "text": resp.text}
+        else:
+            cited = self._cite_for_stream(sources)
+            session.last_topic = cited[0].category if cited else session.last_topic
+            session.record("assistant", answer)
+            resp = AssistantResponse(
+                text=answer,
+                kind=ResponseKind.ANSWER,
+                sources=cited,
+                confidence=self._confidence(top_score, grounded=True),
+            )
+
+        self._update_failure_counter(session, resp)
+        self._finish(session, turn_id, query, resp, sources, boundary.is_personal)
+        yield self._done_event(resp)
 
     def feedback(self, session: Session, helpful: bool, comment: str = "") -> None:
         """Capture per-answer feedback (FR-7.3)."""
@@ -145,16 +210,47 @@ class Assistant:
             search_query = f"{prior_user[-1]} {query}"
         return self.retriever.retrieve(search_query, top_k=self.settings.top_k)
 
-    def _answer(
+    def _pre_llm_decision(
+        self,
+        session: Session,
+        query: str,
+        boundary,
+        sources: list[RetrievedSource],
+    ) -> AssistantResponse | None:
+        """Decide everything that doesn't require generating an answer.
+
+        Returns a terminal response, or None to proceed to grounded generation.
+        Shared by handle() and stream() so both branch identically.
+        """
+        # 1. Explicit human request always wins (FR-5.1).
+        if wants_human(query):
+            return self._escalate(
+                session,
+                reason="Customer asked to speak with a human.",
+                topic=boundary.topic or session.last_topic,
+            )
+        # 2. Frustration / repeated failure -> proactive escalation (FR-5.2).
+        if is_frustrated(query) or session.consecutive_failures >= self.settings.max_consecutive_failures:
+            reason = (
+                "Detected customer frustration."
+                if is_frustrated(query)
+                else f"{session.consecutive_failures} consecutive unresolved turns."
+            )
+            return self._escalate(session, reason=reason, topic=session.last_topic)
+        # 3. Personalised-data boundary (FR-6).
+        if boundary.is_personal:
+            return self._handle_boundary(session, query, sources, boundary.topic)
+        # 4. No sufficiently relevant passage -> abstain before calling the model
+        #    (FR-2.6, FR-4.2). Removes any chance of an ungrounded guess.
+        top_score = sources[0].score if sources else 0.0
+        if top_score < self.settings.min_retrieval_score:
+            return self._abstain(session, topic=session.last_topic)
+        return None
+
+    def _grounded_answer(
         self, session: Session, query: str, sources: list[RetrievedSource]
     ) -> AssistantResponse:
         top_score = sources[0].score if sources else 0.0
-
-        # No sufficiently relevant passage -> abstain before calling the model
-        # (FR-2.6, FR-4.2). Cheaper and removes any chance of an ungrounded guess.
-        if top_score < self.settings.min_retrieval_score:
-            return self._abstain(session, topic=session.last_topic)
-
         result = self.generator.generate(
             query, sources, history=self._model_history(session)
         )
@@ -272,6 +368,25 @@ class Assistant:
             channel=self.settings.support_channel,
             hours=self.settings.support_hours,
         )
+
+    def _cite_for_stream(self, sources: list[RetrievedSource]) -> list[Document]:
+        """Attribute a streamed answer by the passages it was grounded on.
+
+        The streaming path produces plain prose (no model self-citation), so we
+        cite the retrieved passages that cleared the relevance floor (FR-2.4).
+        """
+        floor = self.settings.min_retrieval_score
+        docs = [rs.document for rs in sources if rs.score >= floor][:3]
+        return docs or ([sources[0].document] if sources else [])
+
+    def _done_event(self, response: AssistantResponse) -> dict:
+        return {
+            "type": "done",
+            "kind": response.kind.value,
+            "confidence": response.confidence,
+            "sources": [{"id": d.id, "citation": d.citation} for d in response.sources],
+            "escalation": response.escalation.summary() if response.escalation else None,
+        }
 
     def _model_history(self, session: Session) -> list[dict]:
         # Exclude the current user turn (added by handle()); the generator

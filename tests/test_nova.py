@@ -104,6 +104,35 @@ def test_wants_human_detection():
     assert not wants_human("how do I speak to set up voicemail")
 
 
+# --- Streaming (FR-1.4) --------------------------------------------------- #
+def _collect_stream(query: str):
+    events = list(_ASSISTANT.stream(Session(), query))
+    kinds = {e["type"] for e in events}
+    tokens = "".join(e["text"] for e in events if e["type"] == "token")
+    done = next(e for e in events if e["type"] == "done")
+    return kinds, tokens, done
+
+
+def test_stream_emits_meta_tokens_done():
+    kinds, tokens, done = _collect_stream("My eSIM won't activate after install")
+    assert {"meta", "token", "done"} <= kinds
+    assert tokens.strip()
+    assert done["kind"] == "answer" and done["sources"]
+
+
+def test_stream_abstains_without_leaking_sentinel():
+    kinds, tokens, done = _collect_stream("What is the capital of France?")
+    assert done["kind"] == "abstain"
+    assert "INSUFFICIENT_CONTEXT" not in tokens  # sentinel never reaches the user
+
+
+def test_stream_boundary_is_terminal_and_routed():
+    _, tokens, done = _collect_stream("What's my current balance?")
+    assert done["kind"] == "boundary"
+    assert done["escalation"] is not None
+    assert "can't see your personal" in tokens.lower()
+
+
 def _run_standalone() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failures = 0

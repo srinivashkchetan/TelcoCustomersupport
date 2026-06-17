@@ -54,8 +54,7 @@ def _render(response: AssistantResponse) -> str:
 
 
 def _print_banner(assistant: Assistant) -> None:
-    mode = "grounded (Claude)" if assistant.online else "offline extractive fallback"
-    print(_c("\nNova Assist", BOLD) + _c(f"  · {mode}", DIM))
+    print(_c("\nNova Assist", BOLD) + _c(f"  · {assistant.backend_label}", DIM))
     print(_c("NovaCell self-serve support. I answer from NovaCell's verified sources only.", DIM))
     print(_c("You're chatting with an AI assistant; I can connect you to a human anytime.\n", DIM))
     print(_c("Try one of these:", DIM))

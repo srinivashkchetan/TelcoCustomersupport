@@ -18,6 +18,33 @@ _PKG_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _PKG_DIR.parent
 
 
+def _load_dotenv(path: Path) -> None:
+    """Populate os.environ from a .env file (real env vars take precedence).
+
+    A minimal loader so the documented ".env" workflow works without adding a
+    dependency. Lines are KEY=VALUE; blank lines and '#' comments are ignored.
+    """
+    if not path.exists():
+        return
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            # Don't clobber a value already set in the real environment.
+            if key and key not in os.environ:
+                os.environ[key] = value
+    except OSError:
+        pass
+
+
+# Load .env before Settings field defaults are evaluated below.
+_load_dotenv(_REPO_ROOT / ".env")
+
+
 def _env_float(name: str, default: float) -> float:
     raw = os.environ.get(name)
     if raw is None or raw.strip() == "":
@@ -43,10 +70,16 @@ class Settings:
     """All tunable settings for the assistant."""
 
     # --- Model / generation (FR-2) ---
-    # Default to the most capable Claude model per project guidance.
+    # Provider for grounded generation: "auto" prefers OpenAI if OPENAI_API_KEY
+    # is set, else Anthropic if ANTHROPIC_API_KEY is set, else the offline
+    # extractive fallback. Force one with NOVA_PROVIDER=openai|anthropic|offline.
+    provider: str = os.environ.get("NOVA_PROVIDER", "auto").lower()
+    # Anthropic (Claude) — default to the most capable model.
     model: str = os.environ.get("NOVA_MODEL", "claude-opus-4-8")
+    # OpenAI — fast/cheap default suited to grounded Tier-1 extraction.
+    openai_model: str = os.environ.get("NOVA_OPENAI_MODEL", "gpt-4o-mini")
     max_tokens: int = _env_int("NOVA_MAX_TOKENS", 1024)
-    # "low" effort keeps Tier-1 answers fast (NFR latency target ~6s p95, §5.2).
+    # "low" effort keeps Claude Tier-1 answers fast (NFR latency ~6s p95, §5.2).
     effort: str = os.environ.get("NOVA_EFFORT", "low")
 
     # --- Retrieval (FR-2.1) ---
@@ -90,8 +123,27 @@ class Settings:
         return self.data_dir / self.guide_pdf
 
     @property
-    def has_api_key(self) -> bool:
+    def has_anthropic_key(self) -> bool:
         return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+
+    @property
+    def has_openai_key(self) -> bool:
+        return bool(os.environ.get("OPENAI_API_KEY"))
+
+    # Backwards-compatible alias.
+    @property
+    def has_api_key(self) -> bool:
+        return self.has_anthropic_key
+
+    def resolve_provider(self) -> str:
+        """Resolve "auto" to a concrete provider based on available keys."""
+        if self.provider in {"openai", "anthropic", "offline"}:
+            return self.provider
+        if self.has_openai_key:
+            return "openai"
+        if self.has_anthropic_key:
+            return "anthropic"
+        return "offline"
 
 
 def load_settings() -> Settings:

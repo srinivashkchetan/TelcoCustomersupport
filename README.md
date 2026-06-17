@@ -11,7 +11,8 @@ inventing prices, policies, or facts.
 
 | PRD requirement | Where it lives |
 |---|---|
-| Conversational, multi-turn chat (FR-1) | `assistant.Session`, `cli.py` |
+| Conversational, multi-turn chat (FR-1) | `assistant.Session`, `cli.py`, `api.py` |
+| Web/app surface + streamed answers (FR-1.1, FR-1.4) | `api.py` (`/chat`, SSE `/chat/stream`) |
 | Retrieval-grounded answers over 3 sources (FR-2.1, FR-3.1) | `ingest.py`, `retriever.py` |
 | Grounded generation; never states ungrounded facts (FR-2.2/2.3) | `generation.py` (system prompt + structured output) |
 | Source attribution (FR-2.4) | every answer carries `sources` |
@@ -75,6 +76,9 @@ python -m novacell_assistant.cli
 # One-shot
 python -m novacell_assistant.cli --ask "My eSIM won't activate after install"
 
+# HTTP API (for web/app front-ends)
+uvicorn novacell_assistant.api:app --reload    # http://127.0.0.1:8000
+
 # Content ops (FR-3.2) — edit sources, then restart to re-index
 python -m novacell_assistant.ops list
 python -m novacell_assistant.ops add --question "..." --answer "..." --category data
@@ -86,6 +90,42 @@ python tests/test_nova.py
 
 In the chat, `/yes` `/no` give feedback, `/human` escalates, `/sources` shows the
 last answer's sources, `/clear` starts over, `/quit` exits.
+
+### HTTP API
+
+The same `Assistant` is exposed over HTTP for web/app front-ends (FR-1.1):
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET`  | `/healthz` | Liveness + active backend |
+| `GET`  | `/starters` | The six Tier-1 starter prompts (FR-1.3) |
+| `POST` | `/chat` | Grounded answer (JSON) |
+| `POST` | `/chat/stream` | Grounded answer streamed as **SSE** (FR-1.4) |
+| `POST` | `/feedback` | Per-answer helpful/not-helpful (FR-7.3) |
+| `POST` | `/sessions/{id}/clear` | Reset a conversation (FR-1.5) |
+
+```bash
+# Non-streaming
+curl -s localhost:8000/chat -H 'content-type: application/json' \
+  -d '{"message":"How do I turn on roaming before I travel?"}'
+
+# Streaming (Server-Sent Events) — meta, then token*, then done
+curl -N localhost:8000/chat/stream -H 'content-type: application/json' \
+  -d '{"message":"My eSIM won'\''t activate"}'
+```
+
+SSE event stream:
+```
+data: {"type":"meta","kind":"answer","session_id":"..."}
+data: {"type":"token","text":"Log in to MyTelecom > ..."}
+data: {"type":"done","kind":"answer","confidence":1.0,"sources":[{"id":"FAQ-9",...}],"escalation":null}
+```
+
+Only the grounded-answer path streams tokens; terminal outcomes (abstain,
+boundary, escalation) are short templated messages emitted whole. The streaming
+backend produces plain prose and emits a sentinel when it can't ground an answer
+— the sentinel is caught server-side and converted to an abstention, so it never
+reaches the user.
 
 ## Design notes
 
@@ -117,6 +157,8 @@ novacell_assistant/
   analytics.py     # interaction + feedback logging (FR-7.3/7.4)
   ops.py           # Support Ops content management (FR-3.2)
   cli.py           # interactive chat surface (FR-1)
-tests/test_nova.py # decision-path tests (offline)
+  api.py           # FastAPI HTTP surface incl. SSE streaming (FR-1.1/1.4)
+tests/test_nova.py # decision-path + streaming tests (offline)
+tests/test_api.py  # HTTP API tests (offline; skips if FastAPI absent)
 data/              # faq.csv, tickets.db, telecom_guide.pdf
 ```
