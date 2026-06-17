@@ -34,8 +34,9 @@ def _load_dotenv(path: Path) -> None:
             key, _, value = line.partition("=")
             key = key.strip()
             value = value.strip().strip('"').strip("'")
-            # Don't clobber a value already set in the real environment.
-            if key and key not in os.environ:
+            # Skip empty values (an "OPENAI_API_KEY=" placeholder must not shadow
+            # a real value), and don't clobber the real environment.
+            if key and value and key not in os.environ:
                 os.environ[key] = value
     except OSError:
         pass
