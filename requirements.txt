@@ -1,0 +1,5 @@
+# Nova Assist runtime dependencies
+anthropic>=0.49.0      # Claude grounded generation (claude-opus-4-8)
+scikit-learn>=1.4      # TF-IDF retrieval index
+numpy>=1.26
+pypdfium2>=4.0         # PDF user-guide ingestion
