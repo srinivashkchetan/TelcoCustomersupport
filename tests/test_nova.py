@@ -130,7 +130,12 @@ def test_stream_boundary_is_terminal_and_routed():
     _, tokens, done = _collect_stream("What's my current balance?")
     assert done["kind"] == "boundary"
     assert done["escalation"] is not None
-    assert "can't see your personal" in tokens.lower()
+    # The exact decline wording is data-dependent: the boundary handler offers a
+    # grounded general explanation when the corpus has one (FR-6.4), otherwise a
+    # templated line. The stable invariant is that it always offers a route to a
+    # human (assistant.py: "...I can connect you to {support_channel}").
+    assert tokens.strip()
+    assert "connect you to" in tokens.lower()
 
 
 def _run_standalone() -> int:
