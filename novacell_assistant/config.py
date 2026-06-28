@@ -111,21 +111,6 @@ class Settings:
     # --- Observability (FR-7.4) ---
     log_dir: Path = field(default_factory=lambda: Path(os.environ.get("NOVA_LOG_DIR", str(_REPO_ROOT / "logs"))))
 
-    # --- Front-end / CORS (PRD §9) ---
-    # Comma-separated origins allowed to call the API from a browser. The Vite
-    # dev server defaults are listed so the bundled web front-end works locally
-    # out of the box; tighten this in production via NOVA_CORS_ORIGINS.
-    cors_origins: list[str] = field(
-        default_factory=lambda: [
-            o.strip()
-            for o in os.environ.get(
-                "NOVA_CORS_ORIGINS",
-                "http://localhost:5173,http://127.0.0.1:5173",
-            ).split(",")
-            if o.strip()
-        ]
-    )
-
     @property
     def faq_path(self) -> Path:
         return self.data_dir / self.faq_csv

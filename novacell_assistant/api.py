@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 
 from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -28,20 +27,9 @@ from .assistant import STARTER_PROMPTS, Assistant, Session
 from .config import load_settings
 from .models import AssistantResponse
 
-_settings = load_settings()
-
 app = FastAPI(title="Nova Assist", version="1.0.0")
 
-# Allow the browser front-end (PRD §9) to call the API. Origins are configurable
-# via NOVA_CORS_ORIGINS; the Vite dev-server defaults are allowed for local use.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_settings.cors_origins,
-    allow_methods=["GET", "POST"],
-    allow_headers=["*"],
-)
-
-_assistant = Assistant(_settings)
+_assistant = Assistant(load_settings())
 _sessions: dict[str, Session] = {}
 
 

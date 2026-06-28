@@ -24,7 +24,6 @@
 6. [Success Metrics](#6-success-metrics)
 7. [Risks, Assumptions & Open Questions](#7-risks-assumptions--open-questions)
 8. [Future Iterations (v2+)](#8-future-iterations-v2)
-9. [Chat Interface Specification (Front End)](#9-chat-interface-specification-front-end)
 - [Appendix A — Escalation Triggers](#appendix-a--escalation-triggers)
 - [Appendix B — Example Boundary Dialogue](#appendix-b--example-boundary-dialogue)
 
@@ -351,73 +350,6 @@ v1 deliberately establishes a safe, grounded foundation. The natural extensions 
 | Voice / IVR | Bring grounded answering to the voice channel. | v3 |
 | Proactive support | Outbound nudges (e.g., roaming setup reminders before detected travel; outage notices). | v3 |
 | Smarter knowledge ops | Auto-suggested content from unanswered questions; automated gap detection and drafting. | v2+ |
-
----
-
-## 9. Chat Interface Specification (Front End)
-
-This section specifies the customer-facing chat surface that satisfies the conversational requirements in §4.1 and renders the outcomes the backend already produces — grounded answer, abstention, boundary decline, and escalation. It is deliberately thin: the front end is a **presentation layer over the existing HTTP/SSE API** (`/starters`, `/chat`, `/chat/stream`, `/feedback`, `/sessions/{id}/clear`); all grounding, confidence, and routing logic stays server-side. The surface ships in two places with one shared codebase: the **web** widget and an embedded **WebView** inside the NovaCell mobile app (FR-1.1).
-
-### 9.1 User-interface elements
-
-| # | Element | Purpose | Backs |
-|---|---|---|---|
-| UI-1 | **Launcher / entry point** | A persistent, discoverable "Ask NovaCell" button (corner-docked on web; entry tile in-app) that opens the chat panel. | Adoption (§7.1) |
-| UI-2 | **AI-disclosure banner** | A clear, always-visible-on-open notice that the user is talking to an AI assistant, with a link to the privacy notice. | §5.3 |
-| UI-3 | **Conversation transcript** | Scrollable message list with visually distinct user vs. assistant bubbles, timestamps, and stable ordering across turns. | FR-1.2 |
-| UI-4 | **Streaming answer + typing indicator** | A "thinking" state on send, then the answer rendered token-by-token as it streams in. | FR-1.4 |
-| UI-5 | **Starter-prompt chips** | Up to six tappable suggested prompts mapped to the Tier-1 themes, shown on an empty conversation and after a clear. Loaded from `/starters`. | FR-1.3 |
-| UI-6 | **Composer** | Multi-line text input with a send control, character limit, disabled/blocked send while a response is streaming, and Enter-to-send (Shift+Enter for newline). | FR-1.1 |
-| UI-7 | **Source attribution** | Each answered response shows the NovaCell source(s) it was built from (e.g. "FAQ-9", guide section), expandable to view the cited snippet. | FR-2.4 |
-| UI-8 | **Confidence / abstention state** | When the assistant abstains, a clearly differentiated message (not styled as a confident answer) plus next-step affordances: rephrase, suggested verified topics, or talk to a human. | FR-4.2, FR-4.3 |
-| UI-9 | **Boundary message** | For personalised-account requests, a distinct, non-error message that declines the specifics, offers the general explanation where one exists, and routes onward. | FR-6.2, FR-6.4 |
-| UI-10 | **Escalation panel** | A "Talk to a human" affordance always reachable from the panel, plus the system-offered handoff card showing the route (live chat / ticket / callback) and expectations (hours, wait) where known. | FR-5.1, FR-5.5 |
-| UI-11 | **Per-message feedback** | Thumbs up / down on each answered response with an optional free-text comment, posting to `/feedback`. | FR-7.3 |
-| UI-12 | **Clear / new conversation** | A control to reset the conversation and start over, calling `/sessions/{id}/clear`. | FR-1.5 |
-| UI-13 | **Error / degraded state** | If retrieval or generation fails or the API is unreachable, a graceful message that falls back to the escalation path rather than showing a broken or empty answer. | §5.2 |
-| UI-14 | **Accessibility scaffolding** | Semantic roles, ARIA live region for streamed tokens, full keyboard operability, visible focus, and contrast meeting WCAG 2.1 AA. | §5.5/§5.6 |
-
-### 9.2 Actions the user can and cannot take
-
-**Can do (in scope for the chat surface):**
-
-- Open and close the chat panel from the launcher, and resume the in-session conversation while it remains open.
-- Type and send a plain-language question, or tap a starter-prompt chip to send it.
-- Read answers as they stream, scroll back through the full session transcript, and stop/await a streaming response.
-- Expand an answer's cited source(s) to see what it was grounded in (FR-2.4).
-- Rate any answer helpful / not-helpful and add an optional comment (FR-7.3).
-- Request a human at any time, and accept the offered escalation hand-off (FR-5.1).
-- Follow abstention next-steps — rephrase, or pick a suggested verified topic (FR-4.3).
-- Clear the conversation and start fresh (FR-1.5).
-
-**Cannot do (out of scope / intentionally blocked at the UI):**
-
-- Cannot obtain personalised or account-specific data (balance, usage, specific charges, plan details) — such asks are declined and routed, not answered (FR-6.1/6.2). The UI must not present input that implies this is supported.
-- Cannot perform transactional actions (SIM swap, plan change, payments, add-ons) — v1 informs and instructs only; no action buttons that mutate an account (§3.2).
-- Cannot log in / authenticate or link an account — there is no identity flow in v1 (§3.2).
-- Cannot upload files, images, or attachments — text input only.
-- Cannot edit, rewrite, or fabricate the assistant's cited sources, or otherwise override grounding from the client.
-- Cannot send a new message while one is still streaming (composer send is disabled until the turn completes) — prevents interleaved/garbled turns.
-- Cannot switch language in v1 (single market language; localisation is v2+, §3.2).
-- Cannot retrieve a prior conversation after a clear or after the session ends — there is no persistent customer-facing history in v1.
-
-### 9.3 Front-end tech stack
-
-Chosen to pair cleanly with the existing FastAPI + SSE backend, to ship one codebase to both web and the in-app WebView, and to meet the streaming and accessibility NFRs.
-
-| Layer | Choice | Rationale |
-|---|---|---|
-| **Language** | TypeScript | Type-safety across the API contract; shared types with request/response shapes. |
-| **Framework** | React 18 (with Vite) | Mature, accessible component ecosystem; concurrent rendering suits token streaming; Vite gives fast builds and a small bundle for an embeddable widget. |
-| **Styling** | Tailwind CSS + a headless accessible primitive library (e.g. Radix UI) | Rapid, consistent styling with accessible, unstyled primitives (dialog, focus management) to hit WCAG 2.1 AA without re-implementing a11y. |
-| **State / data** | React Query (server state) + lightweight local state (Zustand or React context) | Manages `/starters`, `/feedback`, `/clear` requests, retries, and degraded-state handling; keeps transcript state simple and local. |
-| **Streaming transport** | `fetch` + `ReadableStream` reading the SSE body of `POST /chat/stream` | The stream endpoint is a **POST** (carrying the message + session), so the native `EventSource` API (GET-only) is not used; the app parses the `meta` → `token*` → `done` SSE frames from the fetch stream. Non-streaming `/chat` is the fallback. |
-| **Packaging / embedding** | Self-contained widget bundle for web; same build embedded in the app **WebView** | One codebase, two surfaces (FR-1.1); the widget mounts into a host page without leaking global styles. |
-| **Accessibility** | WCAG 2.1 AA; ARIA live region for streamed tokens; automated checks via `axe-core` in CI | Direct §5.5/§5.6 requirement; streamed content must be announced without spamming screen readers. |
-| **Testing** | Vitest + React Testing Library (unit/interaction); Playwright (end-to-end, incl. streaming and escalation paths) | Mirrors the backend's offline-testable philosophy; e2e covers the abstain/boundary/escalation states that are easy to regress. |
-| **Tooling** | ESLint + Prettier; bundle served as static assets behind the existing API/CDN | Consistent quality gates; no separate runtime — static front end talks to the FastAPI service. |
-
-> **Design note:** the front end holds no business logic that affects grounding or scope. Confidence, abstention, boundary detection, and escalation routing are decided server-side and merely *rendered* here. This keeps the hard guarantees (§5.1) enforceable in one place and lets the UI evolve without weakening them.
 
 ---
 
